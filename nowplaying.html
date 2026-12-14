@@ -265,7 +265,8 @@ async function loadLyrics(item){
     let j=r.ok?await r.json():null;
     if(!j||!j.syncedLyrics){
       const s=await fetch('https://lrclib.net/api/search?'+new URLSearchParams({track_name:item.name,artist_name:item.artists[0].name}));
-      const arr=s.ok?await s.json():[];j=arr.find(x=>x.syncedLyrics)||null;
+      const arr=s.ok?await s.json():[];const want=item.duration_ms/1000;j=arr.filter(x=>x.syncedLyrics).sort((a,b)=>Math.abs((a.duration||0)-want)-Math.abs((b.duration||0)-want))[0]||null;
+      if(j&&Math.abs((j.duration||0)-want)>6)toast('Lyrics may be a different version of this song');
     }
     if(j&&j.syncedLyrics){lines=parseLRC(j.syncedLyrics);buildEvents()}
   }catch(e){}
@@ -308,7 +309,7 @@ async function poll(){
     if(sdkOk&&j.device&&j.device.id===deviceId){ours=true;return}
     ours=false;
     const at=(t0+t1)/2,same=j.item.id===curId,exp=progress+(playing?at-stamp:0),diff=j.progress_ms-exp;
-    if(same&&playing&&j.is_playing&&Math.abs(diff)<300)progress=exp+diff*.35;else progress=j.progress_ms;
+    if(same&&playing&&j.is_playing&&Math.abs(diff)<300)progress=exp+diff*.6;else progress=j.progress_ms;
     stamp=at;playing=j.is_playing;duration=j.item.duration_ms;setPlayIcon();
     if(!same){curId=j.item.id;newTrack(j.item)}
     clearTimeout(endT);if(playing)endT=setTimeout(poll,Math.max(400,duration-progress-(performance.now()-stamp)+450));
@@ -403,7 +404,7 @@ function kin(pos){
   while(lo<=hi){const m=(lo+hi)>>1;if(ev[m].t<=pos){e=m;lo=m+1}else hi=m-1}
   if(e===evIdx)return;evIdx=e;show(e>=0?ev[e]:null);
 }
-function offs(){return 120+NUDGE-lat+(ours?0:200)}
+function offs(){return 120+NUDGE-Math.min(lat,350)+(ours?0:200)}
 function startAC(){if(ac)return;try{ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}}
 addEventListener('pointerdown',startAC);addEventListener('keydown',startAC);
 function setOff(v){NUDGE=v;LS.nudge=v;$('sv').textContent='Auto sync'+(lat?' ('+lat+' ms audio delay)':'')+(v?' · nudge '+(v>0?'+':'')+v:'')}
@@ -452,7 +453,7 @@ function applySdk(st){
   const id=t.id||t.uri,at=performance.now()-(Date.now()-st.timestamp),same=id===curId;
   const exp=progress+(playing?at-stamp:0),diff=st.position-exp,was=playing;
   playing=!st.paused;duration=st.duration;
-  if(!(same&&was&&playing&&Math.abs(diff)<60)){progress=st.position;stamp=at}
+  if(!(same&&was&&playing&&Math.abs(diff)<40)){progress=st.position;stamp=at}
   setPlayIcon();
   if(!same){curId=id;newTrack({id,name:t.name,artists:t.artists,album:t.album,duration_ms:st.duration})}
 }
@@ -466,8 +467,12 @@ function initSDK(){
     player.connect();
   };
   const sc=document.createElement('script');sc.src='https://sdk.scdn.co/spotify-player.js';document.head.appendChild(sc);
-  setInterval(async()=>{if(player&&ours&&sdkOk){try{const st=await player.getCurrentState();if(st)applySdk(st)}catch(e){}}},1000);
+  setInterval(async()=>{if(player&&ours&&sdkOk){try{const st=await player.getCurrentState();if(st)applySdk(st)}catch(e){}}},500);
 }
+
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;pollBlock=0;poll();
+  if(player&&ours&&sdkOk)player.getCurrentState().then(st=>{if(st)applySdk(st)}).catch(()=>{})});
+addEventListener('focus',()=>{pollBlock=0;poll()});
 
 /* ---------- Search and play without opening Spotify ---------- */
 async function getJSON(path){
